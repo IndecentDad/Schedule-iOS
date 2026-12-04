@@ -12,7 +12,7 @@ On an authorized ARM64 Mac with the pinned Xcode, omit `--prepare-only` to compi
 
 ## Project-maintained runner
 
-The experimental workflow runs only from an IndecentDad push to `r60j-device-validation` with `[run-r60j]` in the head commit message. GitHub's `r60j-private-transfer` environment allows that exact branch. An unarmed push makes no runner allocation. Preserve main and alpha.1.
+The experimental workflow runs only from an IndecentDad push to `r60j-device-validation` with `[preflight-r60j]` or `[run-r60j]` in the head commit message. The preflight mounts harmless canaries only. GitHub's `r60j-private-transfer` environment allows that exact branch. An unarmed push makes no runner allocation. Preserve main and alpha.1.
 
 ### Tailnet administration
 
@@ -24,13 +24,13 @@ Use the existing tailnet and a separate userspace Tailscale node for this servic
 
 Tailscale grants are additive. Check that no existing broad rule also grants the runner tag access to other nodes. Test that the runner tag cannot reach the NAS management interfaces, SSH port or other home devices. Enable MagicDNS and Tailscale HTTPS for this short-lived relay. Use Serve with Funnel disabled.
 
-Create a Tailscale federated identity with a GitHub Actions issuer, auth-key permission scoped to `tag:r60j-runner`, and the subject `repo:IndecentDad/Schedule-iOS:environment:r60j-private-transfer`. Store the client ID and audience as `R60J_TAILSCALE_CLIENT_ID` and `R60J_TAILSCALE_AUDIENCE` in that GitHub environment. The official action uses the job's OIDC token and disables subnet route acceptance and caching.
+Create a Tailscale federated identity with a GitHub Actions issuer, auth-key permission scoped to `tag:r60j-runner`, and the subject `repo:IndecentDad/Schedule-iOS:environment:r60j-private-transfer`. Store the client ID and audience as `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` in that GitHub environment. The official action uses the job's OIDC token and disables subnet route acceptance and caching.
 
 ### Synology transfer
 
 The relay Compose file publishes zero Docker ports and mounts only the pair of allowlisted input files, local enrollment and relay secrets, dedicated Tailscale state, and a dedicated output directory. Start it after validating the tailnet policy. Stage the verified export and Windows archive in `inputs`, create an empty `inbox` and a `state` directory, and store a one-time relay-tagged Tailscale auth key in `relay-enroll`. Generate a fresh 32-byte hex token into `relay-token`. Use permissions that give only the relay process and local maintainers access. Supply the relay's Tailscale HTTPS address and token as `R60J_RELAY_URL` and `R60J_RELAY_TOKEN` in the GitHub environment. No credentials belong in source or chat.
 
-Start the relay just before dispatch. Its token stops authorizing requests 45 minutes after startup. It will accept one result upload and refuses overwrites. The input and output paths are fixed. The public run prints a pass/fail status and puts diagnostics and both verified candidates in the private Synology result bundle. The workflow uploads no GitHub artifacts and caches no private inputs. After receipt verification, stop the relay and clear the temporary transport credentials.
+First attach only the two harmless canaries expected by `private_run.py`. Verify the runner's actual environment OIDC subject, exact workflow and branch, and its sole visible relay peer. The preflight tests both authenticated downloads and a restricted single upload. Keep the two real fixture files disconnected until the preflight receipt passes. Then start the real-input transfer container just before dispatch. Its token stops authorizing requests 45 minutes after startup. It will accept one result upload and refuses overwrites. The input and output paths are fixed. The public run prints a pass/fail status and puts diagnostics and both verified candidates in the private Synology result bundle. The workflow uploads no GitHub artifacts and caches no private inputs. After receipt verification, stop the relay and clear the temporary transport credentials.
 
 The retained fixture's device success marker is `R60D_ORIGINAL_SCENE 42`. It originates in the original component's `Awake` method and uses a generic method in another managed assembly. The exported scene also renders a cube and exercises scene/component loading. The fixture does not have explicit probes for every Unity subsystem. TLS, exception execution, custom native callbacks, Start, and runtime performance require additional fixture coverage before claiming those behaviors.
 

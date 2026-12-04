@@ -1,19 +1,32 @@
 """Send only a coarse pass/fail status to a public Actions log."""
 
+import base64
+import ipaddress
+import json
 import os
+import socket
 import re
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
 
 from build_pair import ARCHIVE_NAME, ARCHIVE_SHA256, digest
 
 
 EXPORT_SHA256 = "ce99e3038782905408d139c7e3ffae582769651da2241685e6edb90d1365d652"
 SECRET_KEYS = ("R60J_RELAY_URL", "R60J_RELAY_TOKEN")
+PREFLIGHT_INPUTS = {
+    "R60j-OriginalExport.zip": b"R60j harmless preflight export v1\n",
+    ARCHIVE_NAME: b"R60j harmless preflight archive v1\n",
+}
+REF = "refs/heads/r60j-device-validation"
+REPOSITORY = "IndecentDad/Schedule-iOS"
+SUBJECT = f"repo:{REPOSITORY}:environment:r60j-private-transfer"
+WORKFLOW = f"{REPOSITORY}/.github/workflows/r60j-native-validation.yml@{REF}"
 
 
 def relay_address():
@@ -27,15 +40,85 @@ def relay_address():
     return f"https://{url.hostname}", token
 
 
-def transfer(url, token, path, upload=False):
+def transfer(url, token, path, upload=False, expected=None):
     # Pass credentials on stdin. Do not follow redirects or print server responses.
     setting = f'url = "{url}"\nheader = "Authorization: Bearer {token}"\n'
     command = ["curl", "-q", "--config", "-", "--proto", "=https", "--max-time", "150",
-               "--silent", "--fail", "--write-out", "%{http_code}"]
+               "--silent", "--write-out", "%{http_code}"]
     command += ["--upload-file", str(path), "--output", os.devnull] if upload else [
         "--output", str(path)]
     result = subprocess.run(command, input=setting, text=True, capture_output=True, timeout=155)
-    return result.returncode == 0 and result.stdout in ({"201"} if upload else {"200"})
+    status = expected or ("201" if upload else "200")
+    return result.returncode == 0 and result.stdout == status
+
+
+def workflow_identity():
+    # Fetch in-process. The JWT is sent only to the GitHub OIDC endpoint by
+    # this check and is never printed, stored, or passed to the build.
+    endpoint = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    parsed = urlsplit(endpoint)
+    if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".actions.githubusercontent.com"):
+        raise ValueError("Unexpected GitHub OIDC endpoint")
+    audience = os.environ["TS_AUDIENCE"]
+    url = endpoint + ("&" if parsed.query else "?") + "audience=" + quote(audience, safe="")
+    request = Request(url, headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+    with urlopen(request, timeout=20) as response:
+        jwt = json.load(response)["value"]
+    payload = jwt.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    expected = {"iss": "https://token.actions.githubusercontent.com", "sub": SUBJECT,
+                "repository": REPOSITORY, "ref": REF, "workflow_ref": WORKFLOW,
+                "runner_environment": "github-hosted"}
+    if any(claims.get(key) != value for key, value in expected.items()) or claims.get("aud") != audience:
+        raise ValueError("OIDC claims do not authorize this runner")
+    return {"subject": claims["sub"], "workflow": claims["workflow_ref"],
+            "runner_environment": claims["runner_environment"]}
+
+
+def verify_tailnet(url):
+    status = json.loads(subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.PIPE, timeout=15))
+    prefs = json.loads(subprocess.check_output(["tailscale", "debug", "prefs"], stderr=subprocess.PIPE, timeout=15))
+    if (status.get("BackendState") != "Running" or set((status.get("Self") or {}).get("Tags") or []) != {"tag:r60j-runner"}
+            or prefs.get("RouteAll") is not False or prefs.get("ExitNodeID")
+            or prefs.get("ExitNodeIP") not in {None, "", "invalid IP"}):
+        raise ValueError("The runner is not using the restricted tailnet identity")
+    # Fail closed if any other tailnet destination is visible to this runner.
+    peers = list((status.get("Peer") or {}).values())
+    if len(peers) != 1:
+        raise ValueError("Expected exactly one visible tailnet peer")
+    peer, = peers
+    host = urlsplit(url).hostname
+    if (peer.get("DNSName", "").rstrip(".").lower() != host
+            or set(peer.get("Tags") or []) != {"tag:r60j-relay"} or peer.get("PrimaryRoutes")
+            or any(ipaddress.ip_network(value).num_addresses != 1
+                   for value in (peer.get("AllowedIPs") or []))):
+        raise ValueError("Unexpected tailnet peer, identity, or subnet routes")
+    for port in (22, 5000, 5001):
+        try:
+            connection = socket.create_connection((host, port), timeout=1.5)
+        except OSError:
+            continue
+        connection.close()
+        raise ValueError("The dedicated peer accepts a disallowed management port")
+    return {"visible_peers": len(peers), "relay_tag_verified": True, "subnet_routes_accepted": False,
+            "blocked_management_ports": [22, 5000, 5001]}
+
+
+def preflight(url, token, root, receipt):
+    download = root / "canary"
+    for name, expected in PREFLIGHT_INPUTS.items():
+        if not transfer(url + "/" + name, token, download) or download.read_bytes() != expected:
+            raise ValueError("Private transfer canary mismatch")
+    if (not transfer(url + "/" + ARCHIVE_NAME, "0" * 64, download, expected="403")
+            or not transfer(url + "/not-an-input", token, download, expected="404")):
+        raise ValueError("Relay did not reject unauthorized or undefined requests")
+    result = root / "preflight.json"
+    result.write_text(json.dumps(receipt, indent=2) + "\n")
+    path = url + "/R60j-private-results.tar.gz"
+    if (not transfer(path, token, result, upload=True)
+            or not transfer(path, token, result, upload=True, expected="409")):
+        raise ValueError("Private upload or one-write check failed")
+    print("R60j verified OIDC identity, one relay peer and authenticated canary transfer.")
 
 
 def main():
@@ -44,11 +127,25 @@ def main():
     except ValueError:
         print("R60j private transfer is not configured.", file=sys.stderr)
         return 1
+    try:
+        identity = workflow_identity()
+    except (KeyError, IndexError, OSError, ValueError):
+        print("R60j GitHub OIDC scope verification failed.", file=sys.stderr)
+        return 1
+    try:
+        network = verify_tailnet(url)
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+        print("R60j isolated tailnet scope verification failed.", file=sys.stderr)
+        return 1
+    receipt = {"identity": identity, "network": network}
     work_env = {key: value for key, value in os.environ.items() if not (
-        key in SECRET_KEYS or key.startswith("ACTIONS_ID_TOKEN_"))}
+        key in (*SECRET_KEYS, "TS_AUDIENCE") or key.startswith("ACTIONS_ID_TOKEN_"))}
     os.umask(0o077)
     with TemporaryDirectory(prefix="r60j-", dir=os.environ.get("RUNNER_TEMP")) as folder:
         root = Path(folder)
+        if os.environ.get("R60J_PREFLIGHT") == "true":
+            preflight(url, token, root, receipt)
+            return 0
         export = root / "OriginalExport.zip"
         archive = root / ARCHIVE_NAME
         if not (transfer(url + "/R60j-OriginalExport.zip", token, export) and digest(export) == EXPORT_SHA256
@@ -70,7 +167,10 @@ def main():
                 passed = False
 
         results = root / "R60j-private-results.tar.gz"
+        verification = root / "transfer-verification.json"
+        verification.write_text(json.dumps(receipt, indent=2) + "\n")
         with tarfile.open(results, "w:gz", compresslevel=1) as bundle:
+            bundle.add(verification, arcname=verification.name)
             bundle.add(log, arcname=log.name)
             if (work / "Evidence").is_dir():
                 bundle.add(work / "Evidence", arcname="Evidence")
@@ -87,6 +187,6 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
         print("R60j failed during private transfer or local workspace handling.", file=sys.stderr)
         raise SystemExit(1)
