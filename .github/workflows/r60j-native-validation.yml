@@ -17,7 +17,8 @@ jobs:
     if: >-
       github.repository == 'IndecentDad/Schedule-iOS' &&
       github.actor == 'IndecentDad' &&
-      contains(github.event.head_commit.message, '[verify-r60j-oidc]')
+      (contains(github.event.head_commit.message, '[verify-r60j-oidc]') ||
+       contains(github.event.head_commit.message, '[verify-r60j-exchange]'))
     runs-on: ubuntu-latest
     timeout-minutes: 4
     environment: r60j-private-transfer
@@ -30,6 +31,21 @@ jobs:
         env:
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
         run: python3 experimental/r60j/private_run.py --identity-only
+      - name: Verify the Tailscale OIDC exchange
+        if: contains(github.event.head_commit.message, '[verify-r60j-exchange]')
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:r60j-runner
+          version: '1.104.4'
+          args: --accept-routes=false --accept-dns=false
+          use-cache: 'false'
+          log-mode: quiet
+          retry: '1'
+      - name: Verify the effective ephemeral runner identity
+        if: contains(github.event.head_commit.message, '[verify-r60j-exchange]')
+        run: python3 experimental/r60j/private_run.py --tailnet-identity-only
   compare:
     if: >-
       github.repository == 'IndecentDad/Schedule-iOS' &&

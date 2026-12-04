@@ -90,13 +90,18 @@ def workflow_identity():
             "runner_environment": claims["runner_environment"]}
 
 
-def verify_tailnet(url):
+def tailnet_identity():
     status = json.loads(subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.PIPE, timeout=15))
     prefs = json.loads(subprocess.check_output(["tailscale", "debug", "prefs"], stderr=subprocess.PIPE, timeout=15))
     if (status.get("BackendState") != "Running" or set((status.get("Self") or {}).get("Tags") or []) != {"tag:r60j-runner"}
             or prefs.get("RouteAll") is not False or prefs.get("ExitNodeID")
             or prefs.get("ExitNodeIP") not in {None, "", "invalid IP"}):
         raise ValueError("The runner is not using the restricted tailnet identity")
+    return status
+
+
+def verify_tailnet(url):
+    status = tailnet_identity()
     # Fail closed if any other tailnet destination is visible to this runner.
     peers = list((status.get("Peer") or {}).values())
     if len(peers) != 1:
@@ -207,6 +212,10 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["--identity-only"]:
             workflow_identity()
             print("R60j GitHub OIDC issuer, subject, audience, protected environment, and workflow branch verified.")
+            raise SystemExit(0)
+        if sys.argv[1:] == ["--tailnet-identity-only"]:
+            tailnet_identity()
+            print("R60j Tailscale OIDC exchange issued the exact runner tag without subnet or exit-node routes.")
             raise SystemExit(0)
         raise SystemExit(main())
     except IdentityError as error:
