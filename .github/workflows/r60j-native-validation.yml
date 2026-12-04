@@ -13,6 +13,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  identity:
+    if: >-
+      github.repository == 'IndecentDad/Schedule-iOS' &&
+      github.actor == 'IndecentDad' &&
+      contains(github.event.head_commit.message, '[verify-r60j-oidc]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: r60j-private-transfer
+    steps:
+      - name: Check out the validation harness
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the GitHub-issued workload identity
+        env:
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: python3 experimental/r60j/private_run.py --identity-only
   compare:
     if: >-
       github.repository == 'IndecentDad/Schedule-iOS' &&

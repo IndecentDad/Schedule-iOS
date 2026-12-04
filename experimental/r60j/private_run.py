@@ -186,6 +186,10 @@ def main():
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["--identity-only"]:
+            workflow_identity()
+            print("R60j GitHub OIDC issuer, subject, audience, protected environment, and workflow branch verified.")
+            raise SystemExit(0)
         raise SystemExit(main())
     except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
         print("R60j failed during private transfer or local workspace handling.", file=sys.stderr)
