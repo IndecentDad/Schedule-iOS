@@ -50,6 +50,8 @@ def transfer(url, token, path, upload=False, expected=None):
     setting = f'url = "{url}"\nheader = "Authorization: Bearer {token}"\n'
     command = ["curl", "-q", "--config", "-", "--proto", "=https", "--max-time", "150",
                "--silent", "--write-out", "%{http_code}"]
+    if os.environ.get("R60J_TAILSCALE_PROXY"):
+        command += ["--noproxy", "", "--socks5-hostname", os.environ["R60J_TAILSCALE_PROXY"]]
     command += ["--upload-file", str(path), "--output", os.devnull] if upload else [
         "--output", str(path)]
     result = subprocess.run(command, input=setting, text=True, capture_output=True, timeout=155)
@@ -57,7 +59,7 @@ def transfer(url, token, path, upload=False, expected=None):
     return result.returncode == 0 and result.stdout == status
 
 
-def workflow_identity():
+def workflow_identity(with_token=False):
     # Fetch in-process. The JWT is sent only to the GitHub OIDC endpoint by
     # this check and is never printed, stored, or passed to the build.
     endpoint = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
@@ -86,13 +88,17 @@ def workflow_identity():
     mismatches = [key for key, value in expected.items() if claims.get(key) != value]
     if mismatches:
         raise IdentityError("GitHub OIDC claim mismatch in " + ", ".join(mismatches) + ".")
-    return {"subject": claims["sub"], "workflow": claims["workflow_ref"],
-            "runner_environment": claims["runner_environment"]}
+    result = {"subject": claims["sub"], "workflow": claims["workflow_ref"],
+              "runner_environment": claims["runner_environment"]}
+    return (result, jwt) if with_token else result
 
 
 def tailnet_identity():
-    status = json.loads(subprocess.check_output(["tailscale", "status", "--json"], stderr=subprocess.PIPE, timeout=15))
-    prefs = json.loads(subprocess.check_output(["tailscale", "debug", "prefs"], stderr=subprocess.PIPE, timeout=15))
+    prefix = ["tailscale"]
+    if os.environ.get("R60J_TAILSCALE_SOCKET"):
+        prefix += ["--socket", os.environ["R60J_TAILSCALE_SOCKET"]]
+    status = json.loads(subprocess.check_output([*prefix, "status", "--json"], stderr=subprocess.PIPE, timeout=15))
+    prefs = json.loads(subprocess.check_output([*prefix, "debug", "prefs"], stderr=subprocess.PIPE, timeout=15))
     if (status.get("BackendState") != "Running" or set((status.get("Self") or {}).get("Tags") or []) != {"tag:r60j-runner"}
             or prefs.get("RouteAll") is not False or prefs.get("ExitNodeID")
             or prefs.get("ExitNodeIP") not in {None, "", "invalid IP"}):
@@ -113,12 +119,33 @@ def verify_tailnet(url):
             or any(ipaddress.ip_network(value).num_addresses != 1
                    for value in (peer.get("AllowedIPs") or []))):
         raise ValueError("Unexpected tailnet peer, identity, or subnet routes")
+    proxy = os.environ.get("R60J_TAILSCALE_PROXY")
     for port in (22, 5000, 5001):
-        try:
-            connection = socket.create_connection((host, port), timeout=1.5)
-        except OSError:
-            continue
-        connection.close()
+        if proxy:
+            address, proxy_port = proxy.split(":")
+            # SOCKS CONNECT's reply distinguishes a closed port from a TLS error.
+            try:
+                with socket.create_connection((address, int(proxy_port)), timeout=3) as connection:
+                    with connection.makefile("rb") as replies:
+                        connection.sendall(b"\x05\x01\x00")
+                        if replies.read(2) != b"\x05\x00":
+                            raise ValueError("The isolated Tailnet proxy did not accept SOCKS5")
+                        name = host.encode("ascii")
+                        connection.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name
+                                           + port.to_bytes(2, "big"))
+                        reply = replies.read(4)
+                if len(reply) != 4 or reply[0] != 5:
+                    raise ValueError("The isolated proxy returned no port-scope result")
+                if reply[1] != 0:
+                    continue
+            except TimeoutError:
+                continue  # Dropped by the Tailnet policy.
+        else:
+            try:
+                connection = socket.create_connection((host, port), timeout=1.5)
+            except OSError:
+                continue
+            connection.close()
         raise ValueError("The dedicated peer accepts a disallowed management port")
     return {"visible_peers": len(peers), "relay_tag_verified": True, "subnet_routes_accepted": False,
             "blocked_management_ports": [22, 5000, 5001]}
@@ -162,7 +189,7 @@ def main():
         return 1
     receipt = {"identity": identity, "network": network}
     work_env = {key: value for key, value in os.environ.items() if not (
-        key in (*SECRET_KEYS, "TS_AUDIENCE") or key.startswith("ACTIONS_ID_TOKEN_"))}
+        key in (*SECRET_KEYS, "TS_AUDIENCE", "TS_OAUTH_CLIENT_ID") or key.startswith("ACTIONS_ID_TOKEN_"))}
     os.umask(0o077)
     with TemporaryDirectory(prefix="r60j-", dir=os.environ.get("RUNNER_TEMP")) as folder:
         root = Path(folder)

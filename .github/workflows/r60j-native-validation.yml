@@ -31,21 +31,12 @@ jobs:
         env:
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
         run: python3 experimental/r60j/private_run.py --identity-only
-      - name: Verify the Tailscale OIDC exchange
+      - name: Verify the isolated Tailscale OIDC exchange
         if: contains(github.event.head_commit.message, '[verify-r60j-exchange]')
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:r60j-runner
-          version: '1.104.4'
-          args: --accept-routes=false --accept-dns=false
-          use-cache: 'false'
-          log-mode: quiet
-          retry: '1'
-      - name: Verify the effective ephemeral runner identity
-        if: contains(github.event.head_commit.message, '[verify-r60j-exchange]')
-        run: python3 experimental/r60j/private_run.py --tailnet-identity-only
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: python3 experimental/r60j/private_tailnet.py --identity-only
   compare:
     if: >-
       github.repository == 'IndecentDad/Schedule-iOS' &&
@@ -62,21 +53,11 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Join the dedicated tailnet relay
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:r60j-runner
-          version: '1.104.4'
-          args: --accept-routes=false --accept-dns=true
-          use-cache: 'false'
-          log-mode: quiet
-          retry: '1'
       - name: Compare native compilers using private transfer
         env:
           R60J_PREFLIGHT: ${{ contains(github.event.head_commit.message, '[preflight-r60j]') }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           R60J_RELAY_URL: ${{ secrets.R60J_RELAY_URL }}
           R60J_RELAY_TOKEN: ${{ secrets.R60J_RELAY_TOKEN }}
-        run: python3 experimental/r60j/private_run.py
+        run: python3 experimental/r60j/private_tailnet.py

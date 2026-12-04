@@ -24,7 +24,7 @@ Use the existing tailnet and a separate userspace Tailscale node for this servic
 
 Tailscale grants are additive. Check that no existing broad rule also grants the runner tag access to other nodes. Test that the runner tag cannot reach the NAS management interfaces, SSH port or other home devices. Enable MagicDNS and Tailscale HTTPS for this short-lived relay. Use Serve with Funnel disabled.
 
-Create a Tailscale federated identity with a GitHub Actions issuer, auth-key permission scoped to `tag:r60j-runner`, and the subject `repo:IndecentDad@338341614/Schedule-iOS@1482335348:environment:r60j-private-transfer`. Store the client ID and audience as `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` in that GitHub environment. The official action uses the job's OIDC token and disables subnet route acceptance and caching.
+Create a Tailscale federated identity with a GitHub Actions issuer, auth-key permission scoped to `tag:r60j-runner`, and the subject `repo:IndecentDad@338341614/Schedule-iOS@1482335348:environment:r60j-private-transfer`. Store the client ID and audience as `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` in that GitHub environment. The pinned official CLI exchanges the job’s OIDC token with subnet route acceptance disabled. Its userspace daemon installs no system routes. The transfer tool uses only its loopback proxy.
 
 ### Synology transfer
 
