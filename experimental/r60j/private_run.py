@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
@@ -27,6 +28,10 @@ REF = "refs/heads/r60j-device-validation"
 REPOSITORY = "IndecentDad/Schedule-iOS"
 SUBJECT = f"repo:{REPOSITORY}:environment:r60j-private-transfer"
 WORKFLOW = f"{REPOSITORY}/.github/workflows/r60j-native-validation.yml@{REF}"
+
+
+class IdentityError(ValueError):
+    """OIDC failure with a message safe for the public log."""
 
 
 def relay_address():
@@ -58,19 +63,29 @@ def workflow_identity():
     endpoint = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
     parsed = urlsplit(endpoint)
     if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(".actions.githubusercontent.com"):
-        raise ValueError("Unexpected GitHub OIDC endpoint")
-    audience = os.environ["TS_AUDIENCE"]
+        raise IdentityError("GitHub supplied an unexpected OIDC endpoint.")
+    audience = os.environ["TS_AUDIENCE"].strip()
+    if not audience:
+        raise IdentityError("The Tailscale OIDC audience secret is empty.")
     url = endpoint + ("&" if parsed.query else "?") + "audience=" + quote(audience, safe="")
     request = Request(url, headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
-    with urlopen(request, timeout=20) as response:
-        jwt = json.load(response)["value"]
-    payload = jwt.split(".")[1]
-    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    try:
+        with urlopen(request, timeout=20) as response:
+            jwt = json.load(response)["value"]
+    except HTTPError as error:
+        raise IdentityError(f"GitHub OIDC returned HTTP {error.code}.") from None
+    try:
+        payload = jwt.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (TypeError, IndexError, ValueError):
+        raise IdentityError("GitHub OIDC returned an invalid claims payload.") from None
     expected = {"iss": "https://token.actions.githubusercontent.com", "sub": SUBJECT,
                 "repository": REPOSITORY, "ref": REF, "workflow_ref": WORKFLOW,
                 "runner_environment": "github-hosted"}
-    if any(claims.get(key) != value for key, value in expected.items()) or claims.get("aud") != audience:
-        raise ValueError("OIDC claims do not authorize this runner")
+    expected["aud"] = audience
+    mismatches = [key for key, value in expected.items() if claims.get(key) != value]
+    if mismatches:
+        raise IdentityError("GitHub OIDC claim mismatch in " + ", ".join(mismatches) + ".")
     return {"subject": claims["sub"], "workflow": claims["workflow_ref"],
             "runner_environment": claims["runner_environment"]}
 
@@ -129,6 +144,9 @@ def main():
         return 1
     try:
         identity = workflow_identity()
+    except IdentityError as error:
+        print(error, file=sys.stderr)
+        return 1
     except (KeyError, IndexError, OSError, ValueError):
         print("R60j GitHub OIDC scope verification failed.", file=sys.stderr)
         return 1
@@ -191,6 +209,9 @@ if __name__ == "__main__":
             print("R60j GitHub OIDC issuer, subject, audience, protected environment, and workflow branch verified.")
             raise SystemExit(0)
         raise SystemExit(main())
+    except IdentityError as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(1)
     except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
         print("R60j failed during private transfer or local workspace handling.", file=sys.stderr)
         raise SystemExit(1)
