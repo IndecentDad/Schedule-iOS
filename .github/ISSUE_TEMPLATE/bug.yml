@@ -1,0 +1,16 @@
+name: Bug report
+description: Report a reproducible Schedule iOS issue
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction and expected result
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions and sanitized diagnostics
+      description: Include OS, tool version and Steam build ID. Omit credentials, game files, signing materials, and personal paths.
+    validations:
+      required: true

@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "platform": "windows-x64",
+  "unity": {
+    "version": "2022.3.62f2",
+    "revision": "7670c08855a9",
+    "product_version": "2022.3.62f2_7670c08855a9",
+    "core_marker": ["Data/il2cpp/build/deploy/il2cpp.exe", "b799fd7325cf1ec4c8c3b10c5bdd68787c0b595593b6b15c99e80ae44a6ecf25"],
+    "ios_markers": {
+      "Data/PlaybackEngines/iOSSupport/iOSPlayerBuildProgram.exe": "b324153cfb578558ad069317bd6b70b5a9e854f4e9fcd04c85819e9cfd12b56d",
+      "Data/PlaybackEngines/iOSSupport/UnityEditor.iOS.Extensions.dll": "684998c42e341710622e6eee7fb12a6afe597a657e1413a0a27dd5506096e03e"
+    }
+  },
+  "artifacts": [
+    {
+      "id": "unity-editor",
+      "url": "https://download.unity3d.com/download_unity/7670c08855a9/Windows64EditorInstaller/UnitySetup64-2022.3.62f2.exe",
+      "sha256": "c61cf17f0a0864b52b9ea16432c6b8bea0ffc99235a45f3eb97d0193920c2140",
+      "bytes": 3695225480,
+      "installed_bytes": 6467100672
+    },
+    {
+      "id": "unity-ios",
+      "url": "https://download.unity3d.com/download_unity/7670c08855a9/TargetSupportInstaller/UnitySetup-iOS-Support-for-Editor-2022.3.62f2.exe",
+      "sha256": "ecb1bcd9d0673827ca83c006a4f8b33f817539a06e5b31f3b9ea68628782ffb7",
+      "bytes": 592791488,
+      "installed_bytes": 2867004416
+    }
+  ]
+}

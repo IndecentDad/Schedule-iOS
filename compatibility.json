@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "app_id": "3164500",
+  "title": "Schedule I",
+  "supported_inputs": [],
+  "observed_inputs": [
+    {
+      "platform": "windows-x64-mono",
+      "branch": "alternate",
+      "build_id": "25796351",
+      "depots": {
+        "3164501": "7334836530673804084"
+      },
+      "files": {
+        "Schedule I.exe": "e2065d2cccf290c2be378f4eb3a86edafeebe01bf1d33451138740d5e588bfd3",
+        "Schedule I_Data/Managed/Assembly-CSharp.dll": "790ce0cfedf552e953c8a5520e2579bb21d3a0189513d2a091eb6e9ea27351ec",
+        "Schedule I_Data/Managed/ScheduleOne.Core.dll": "37ed611fce292d9be531699b2c242f9daaa1521396993337b4bc03a8eb11002e",
+        "Schedule I_Data/boot.config": "f04a0533b2f9cb65f6b0c875e4696fca43335ee72d591f5abc17edb9abf26b8c",
+        "Schedule I_Data/globalgamemanagers": "b84fcf2ad0ff3acb6933cfcacbf219f38faf7ca74eca2431b0a79c3b14dab76c"
+      },
+      "verified_provenance": [
+        "Both managed assembly digests match the private source snapshots."
+      ],
+      "unverified_provenance": [
+        "This Steam manifest has not been traced end to end to the external iOS GameData build."
+      ]
+    }
+  ]
+}
