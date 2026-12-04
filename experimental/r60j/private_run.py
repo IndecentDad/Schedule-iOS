@@ -26,7 +26,7 @@ PREFLIGHT_INPUTS = {
 }
 REF = "refs/heads/r60j-device-validation"
 REPOSITORY = "IndecentDad/Schedule-iOS"
-SUBJECT = f"repo:{REPOSITORY}:environment:r60j-private-transfer"
+SUBJECT = "repo:IndecentDad@338341614/Schedule-iOS@1482335348:environment:r60j-private-transfer"
 WORKFLOW = f"{REPOSITORY}/.github/workflows/r60j-native-validation.yml@{REF}"
 
 
