@@ -1,0 +1,46 @@
+name: R60j native validation
+
+on:
+  push:
+    branches: [r60j-device-validation]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: r60j-native-validation
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: >-
+      github.repository == 'IndecentDad/Schedule-iOS' &&
+      github.actor == 'IndecentDad' &&
+      contains(github.event.head_commit.message, '[run-r60j]')
+    runs-on: macos-26
+    timeout-minutes: 20
+    environment: r60j-private-transfer
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Check out the validation harness
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Join the dedicated tailnet relay
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ secrets.R60J_TAILSCALE_CLIENT_ID }}
+          audience: ${{ secrets.R60J_TAILSCALE_AUDIENCE }}
+          tags: tag:r60j-runner
+          version: '1.104.4'
+          args: --accept-routes=false --accept-dns=true
+          use-cache: 'false'
+          log-mode: quiet
+          retry: '1'
+      - name: Compare native compilers using private transfer
+        env:
+          R60J_RELAY_URL: ${{ secrets.R60J_RELAY_URL }}
+          R60J_RELAY_TOKEN: ${{ secrets.R60J_RELAY_TOKEN }}
+        run: python3 experimental/r60j/private_run.py
