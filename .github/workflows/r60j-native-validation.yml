@@ -6,17 +6,43 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: r60j-native-validation
   cancel-in-progress: false
 
 jobs:
+  identity:
+    if: >-
+      github.repository == 'IndecentDad/Schedule-iOS' &&
+      github.actor == 'IndecentDad' &&
+      (contains(github.event.head_commit.message, '[verify-r60j-oidc]') ||
+       contains(github.event.head_commit.message, '[verify-r60j-exchange]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: r60j-private-transfer
+    steps:
+      - name: Check out the validation harness
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the GitHub-issued workload identity
+        env:
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: python3 experimental/r60j/private_run.py --identity-only
+      - name: Verify the isolated Tailscale OIDC exchange
+        if: contains(github.event.head_commit.message, '[verify-r60j-exchange]')
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: python3 experimental/r60j/private_tailnet.py --identity-only
   compare:
     if: >-
       github.repository == 'IndecentDad/Schedule-iOS' &&
       github.actor == 'IndecentDad' &&
-      contains(github.event.head_commit.message, '[run-r60j]')
+      (contains(github.event.head_commit.message, '[preflight-r60j]') ||
+       contains(github.event.head_commit.message, '[run-r60j]'))
     runs-on: macos-26
     timeout-minutes: 20
     environment: r60j-private-transfer
@@ -27,9 +53,11 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify the fixture and compare native compilers
+      - name: Compare native compilers using private transfer
         env:
-          R60J_EXPORT_GET: ${{ secrets.R60J_EXPORT_GET }}
-          R60J_ARCHIVE_GET: ${{ secrets.R60J_ARCHIVE_GET }}
-          R60J_RESULTS_PUT: ${{ secrets.R60J_RESULTS_PUT }}
-        run: python3 experimental/r60j/private_run.py
+          R60J_PREFLIGHT: ${{ contains(github.event.head_commit.message, '[preflight-r60j]') }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          R60J_RELAY_URL: ${{ secrets.R60J_RELAY_URL }}
+          R60J_RELAY_TOKEN: ${{ secrets.R60J_RELAY_TOKEN }}
+        run: python3 experimental/r60j/private_tailnet.py
