@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -32,6 +33,10 @@ WORKFLOW = f"{REPOSITORY}/.github/workflows/r60j-native-validation.yml@{REF}"
 
 class IdentityError(ValueError):
     """OIDC failure with a message safe for the public log."""
+
+
+class TailnetScopeError(ValueError):
+    """Scope failure with a message safe for the public log."""
 
 
 def relay_address():
@@ -99,26 +104,36 @@ def tailnet_identity():
         prefix += ["--socket", os.environ["R60J_TAILSCALE_SOCKET"]]
     status = json.loads(subprocess.check_output([*prefix, "status", "--json"], stderr=subprocess.PIPE, timeout=15))
     prefs = json.loads(subprocess.check_output([*prefix, "debug", "prefs"], stderr=subprocess.PIPE, timeout=15))
-    if (status.get("BackendState") != "Running" or set((status.get("Self") or {}).get("Tags") or []) != {"tag:r60j-runner"}
-            or prefs.get("RouteAll") is not False or prefs.get("ExitNodeID")
+    if status.get("BackendState") != "Running":
+        raise TailnetScopeError("Tailscale runner is not in the Running state.")
+    if set((status.get("Self") or {}).get("Tags") or []) != {"tag:r60j-runner"}:
+        raise TailnetScopeError("Tailscale runner's effective tag is outside the transfer scope.")
+    if (prefs.get("RouteAll") is not False or prefs.get("ExitNodeID")
             or prefs.get("ExitNodeIP") not in {None, "", "invalid IP"}):
-        raise ValueError("The runner is not using the restricted tailnet identity")
+        raise TailnetScopeError("Tailscale runner has unexpected subnet or exit-node preferences.")
     return status
 
 
 def verify_tailnet(url):
-    status = tailnet_identity()
+    deadline = monotonic() + 20
+    while True:
+        status = tailnet_identity()
+        peers = list((status.get("Peer") or {}).values())
+        if peers or monotonic() >= deadline:
+            break
+        sleep(2)
     # Fail closed if any other tailnet destination is visible to this runner.
-    peers = list((status.get("Peer") or {}).values())
     if len(peers) != 1:
-        raise ValueError("Expected exactly one visible tailnet peer")
+        raise TailnetScopeError(f"Expected exactly one visible tailnet peer, observed {len(peers)}.")
     peer, = peers
     host = urlsplit(url).hostname
-    if (peer.get("DNSName", "").rstrip(".").lower() != host
-            or set(peer.get("Tags") or []) != {"tag:r60j-relay"} or peer.get("PrimaryRoutes")
-            or any(ipaddress.ip_network(value).num_addresses != 1
-                   for value in (peer.get("AllowedIPs") or []))):
-        raise ValueError("Unexpected tailnet peer, identity, or subnet routes")
+    if peer.get("DNSName", "").rstrip(".").lower() != host:
+        raise TailnetScopeError("The sole visible Tailscale peer differs from the configured relay.")
+    if set(peer.get("Tags") or []) != {"tag:r60j-relay"}:
+        raise TailnetScopeError("The sole visible Tailscale peer lacks the exact relay tag.")
+    if peer.get("PrimaryRoutes") or any(ipaddress.ip_network(value).num_addresses != 1
+                                       for value in (peer.get("AllowedIPs") or [])):
+        raise TailnetScopeError("The visible Tailscale peer is also supplying subnet routes.")
     proxy = os.environ.get("R60J_TAILSCALE_PROXY")
     for port in (22, 5000, 5001):
         if proxy:
@@ -129,13 +144,13 @@ def verify_tailnet(url):
                     with connection.makefile("rb") as replies:
                         connection.sendall(b"\x05\x01\x00")
                         if replies.read(2) != b"\x05\x00":
-                            raise ValueError("The isolated Tailnet proxy did not accept SOCKS5")
+                            raise TailnetScopeError("The loopback Tailscale proxy did not accept SOCKS5.")
                         name = host.encode("ascii")
                         connection.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name
                                            + port.to_bytes(2, "big"))
                         reply = replies.read(4)
                 if len(reply) != 4 or reply[0] != 5:
-                    raise ValueError("The isolated proxy returned no port-scope result")
+                    raise TailnetScopeError(f"The proxy returned no valid port-scope result for TCP {port}.")
                 if reply[1] != 0:
                     continue
             except TimeoutError:
@@ -146,7 +161,7 @@ def verify_tailnet(url):
             except OSError:
                 continue
             connection.close()
-        raise ValueError("The dedicated peer accepts a disallowed management port")
+        raise TailnetScopeError(f"The relay accepted a disallowed connection to TCP {port}.")
     return {"visible_peers": len(peers), "relay_tag_verified": True, "subnet_routes_accepted": False,
             "blocked_management_ports": [22, 5000, 5001]}
 
@@ -184,8 +199,11 @@ def main():
         return 1
     try:
         network = verify_tailnet(url)
-    except (KeyError, OSError, ValueError, subprocess.SubprocessError):
-        print("R60j isolated tailnet scope verification failed.", file=sys.stderr)
+    except TailnetScopeError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"R60j isolated tailnet scope verification failed ({type(error).__name__}).", file=sys.stderr)
         return 1
     receipt = {"identity": identity, "network": network}
     work_env = {key: value for key, value in os.environ.items() if not (
