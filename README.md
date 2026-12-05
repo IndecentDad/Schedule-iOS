@@ -18,6 +18,18 @@ The alpha writes logs under `Logs` next to the executable. Edit out usernames, l
 
 Run `Runtime\python.exe -m schedule_ios --help` from the unpacked folder. For source development, install Python 3.11 or newer and run `python -m unittest discover -s tests -v`. Build the portable ZIP on Windows x64 with MSVC and the Windows SDK using `python tools/build_windows.py dist/Schedule-iOS-Windows-x64.zip`.
 
-Read [compatibility](docs/COMPATIBILITY.md), [dependency setup](docs/DEPENDENCY-MANAGER.md), and [local packaging](docs/PACKAGING.md) for details. The modular native backend requires a trusted complete Xcode export and an authorized Mac. The template fixture is original test code that exercises assembly checks. There is no game template for this release.
+Read [compatibility](docs/COMPATIBILITY.md), [dependency setup](docs/DEPENDENCY-MANAGER.md), [local packaging](docs/PACKAGING.md), and the [Windows native archive stage](docs/WINDOWS-NATIVE-ARCHIVE.md) for details. R60k adds a Windows stage that compiles generated IL2CPP C/C++ from a complete Unity export to ARM64 iOS objects and a static archive. It does **not** produce an IPA: it still requires the matching Unity runtime/export inputs and an authorized Apple SDK final link. It cannot turn a retail Steam folder into the Unity export or reproduce GameData. The alpha.1 GUI remains unchanged and is not an end-user Schedule I builder.
 
 Schedule I and its assets belong to their respective rights holders. This project is not affiliated with TVGS, Valve, Unity or Apple.
+
+## R62 Windows development preview
+
+This checkout can apply an ad hoc signature to a locally supplied Schedule iOS IPA carrying the increased-memory request. In the Windows launcher, choose **Finalize local IPA**, select the unsigned IPA, then choose a new output file. The sideloader applies its own certificate and provisioning profile. The preview does not generate a game IPA from a Steam installation.
+
+From the extracted portable package, the equivalent command is:
+
+```powershell
+.\Runtime\python.exe -m schedule_ios finalize-ipa ".\input-unsigned.ipa" ".\output.ipa"
+```
+
+Steam scanning and fingerprint diagnostics, IPA verification, and the Zig archive stage are also available. Archive compilation requires a matching, lawfully obtained Unity-generated project export. The public preview does not acquire Unity/Apple native link inputs or regenerate retail GameData.

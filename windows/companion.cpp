@@ -19,7 +19,7 @@ static HFONT font;
 static bool smoke = false;
 static int activeCommand = 0;
 
-enum { Scan=101, BrowseGame, Check, BrowseUnity, Plan, Fetch, Fixture, Verify, Logs, Cancel };
+enum { Scan=101, BrowseGame, Check, BrowseUnity, Plan, Fetch, Fixture, Verify, Logs, Cancel, Finalize };
 
 static std::wstring quote(const std::wstring &value) {
     std::wstring out = L"\"";
@@ -42,15 +42,17 @@ static std::wstring text(HWND control) {
     return value;
 }
 
-static std::wstring fileDialog(HWND owner, const wchar_t *filter) {
+static std::wstring fileDialog(HWND owner, const wchar_t *filter, bool save = false) {
     std::wstring name(32768, L'\0');
     OPENFILENAMEW request{sizeof(request)};
     request.hwndOwner = owner;
     request.lpstrFilter = filter;
     request.lpstrFile = name.data();
     request.nMaxFile = static_cast<DWORD>(name.size());
-    request.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&request)) return {};
+    request.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                    (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    if (save) request.lpstrDefExt = L"ipa";
+    if (!(save ? GetSaveFileNameW(&request) : GetOpenFileNameW(&request))) return {};
     name.resize(wcslen(name.c_str()));
     return name;
 }
@@ -156,13 +158,13 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPA
     if (message == WM_CREATE) {
         font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
         add(window, L"STATIC", L"Schedule iOS   |   Windows Alpha Preview", 0, 16, 14, 700, 22);
-        add(window, L"STATIC", L"Steam and toolchain checks are available. Game IPA conversion is unavailable in this alpha.", 0, 16, 42, 700, 22);
+        add(window, L"STATIC", L"Steam checks and local IPA finalization are available. Retail conversion is unavailable.", 0, 16, 42, 700, 22);
         add(window, L"STATIC", L"Schedule I folder", 0, 16, 78, 170, 20);
         gamePath = add(window, L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 16, 101, 565, 27);
         add(window, L"BUTTON", L"Browse", WS_TABSTOP, 591, 101, 94, 27, BrowseGame);
         add(window, L"BUTTON", L"Detect Steam", WS_TABSTOP, 16, 137, 125, 29, Scan);
         add(window, L"BUTTON", L"Check game folder", WS_TABSTOP, 151, 137, 150, 29, Check);
-        add(window, L"STATIC", L"Unity Editor (optional override)", 0, 16, 183, 310, 20);
+        add(window, L"STATIC", L"Optional Unity Editor for developer diagnostics", 0, 16, 183, 310, 20);
         unityPath = add(window, L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 16, 206, 565, 27);
         add(window, L"BUTTON", L"Browse", WS_TABSTOP, 591, 206, 94, 27, BrowseUnity);
         add(window, L"BUTTON", L"Plan dependencies", WS_TABSTOP, 16, 244, 140, 29, Plan);
@@ -170,10 +172,12 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPA
         add(window, L"BUTTON", L"Export test scene", WS_TABSTOP, 316, 244, 140, 29, Fixture);
         add(window, L"BUTTON", L"Verify IPA", WS_TABSTOP, 466, 244, 95, 29, Verify);
         add(window, L"BUTTON", L"Open Logs", WS_TABSTOP, 571, 244, 114, 29, Logs);
-        status = add(window, L"STATIC", L"Ready", 0, 16, 293, 545, 22);
-        EnableWindow(add(window, L"BUTTON", L"Cancel download", WS_TABSTOP, 551, 285, 134, 30, Cancel), FALSE);
+        add(window, L"BUTTON", L"Finalize local IPA...", WS_TABSTOP, 16, 282, 155, 29, Finalize);
+        add(window, L"STATIC", L"Adds the memory entitlement request before sideloader signing.", 0, 181, 289, 495, 21);
+        status = add(window, L"STATIC", L"Ready", 0, 16, 329, 525, 22);
+        EnableWindow(add(window, L"BUTTON", L"Cancel download", WS_TABSTOP, 551, 322, 134, 30, Cancel), FALSE);
         results = add(window, L"EDIT", L"", WS_BORDER | WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                      16, 325, 669, 215);
+                      16, 362, 669, 215);
         SendMessageW(results, EM_SETLIMITTEXT, 256 * 1024, 0);
         if (smoke && !launch(window, {L"--version"}, 0)) PostQuitMessage(3);
         return 0;
@@ -205,6 +209,13 @@ static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPA
         if (action == Verify) {
             auto selected = fileDialog(window, L"iOS IPA\0*.ipa\0");
             if (!selected.empty()) launch(window, {L"verify-ipa", selected}, action);
+        }
+        if (action == Finalize) {
+            auto input = fileDialog(window, L"Unsigned iOS IPA\0*.ipa\0");
+            if (!input.empty()) {
+                auto output = fileDialog(window, L"New iOS IPA\0*.ipa\0", true);
+                if (!output.empty()) launch(window, {L"finalize-ipa", input, output}, action);
+            }
         }
         if (action == Logs) {
             std::error_code error;
@@ -259,9 +270,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     klass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
     klass.lpszClassName = L"ScheduleIOSAlpha";
     if (!RegisterClassW(&klass)) return 2;
-    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, klass.lpszClassName, L"Schedule iOS 0.1.0-alpha.1",
+    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, klass.lpszClassName, L"Schedule iOS | R62 Development Preview",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 722, 595, nullptr, nullptr, instance, nullptr);
+        CW_USEDEFAULT, CW_USEDEFAULT, 722, 632, nullptr, nullptr, instance, nullptr);
     if (!window) return 2;
     if (!smoke) ShowWindow(window, show);
     MSG msg{};

@@ -1,5 +1,7 @@
 # Windows dependency manager prototype
 
+The Unity installer controls described below remain for reproducing the original test-scene fixture in a licensed developer environment. They are not part of the intended end-user retail build, and the project does not provide or activate a Unity license. The R60k Zig compiler is a separate, portable dependency managed by `compile-il2cpp-archive`; it does not replace Unity export, managed stripping/code generation, Apple SDK inputs, Unity runtime libraries, GameData conversion or final IPA linking.
+
 The portable root owns the installer cache under Cache/UnityDownloads and the optional Unity installation under Dependencies/Unity/2022.3.62f2. The development CLI uses Python 3.11 or newer. The Windows alpha includes a native launcher and an embedded Python runtime.
 
 ```powershell
